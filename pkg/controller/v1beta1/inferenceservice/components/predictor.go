@@ -59,6 +59,7 @@ var _ Component = &Predictor{}
 const (
 	ErrInvalidPlaceholder         = "failed to replace placeholders in serving runtime %s Container %s"
 	ErrNoContainerFound           = "no container configuration found in selected serving runtime"
+	ErrNoPredictorContainerFound  = "predictor has no container named %q"
 	ErrRayClusterInsufficientGPUs = "the total required number of GPUs(%d) is less than the number of GPUs assigned to the head node(%d) + worker node(%d)"
 )
 
@@ -91,6 +92,23 @@ type predictorResources struct {
 	sRuntime             v1alpha1.ServingRuntimeSpec
 	annotations          map[string]string
 	predictorAnnotations map[string]string
+}
+
+// setPredictorContainer puts the predictor container into the pod spec. It replaces the
+// container with the same name wherever it sits, so that a sidecar listed ahead of the
+// predictor is kept. Only when no container has that name does it take the first slot.
+func setPredictorContainer(podSpec *corev1.PodSpec, predContainer *corev1.Container) {
+	if len(podSpec.Containers) == 0 {
+		podSpec.Containers = []corev1.Container{*predContainer}
+		return
+	}
+	for i := range podSpec.Containers {
+		if podSpec.Containers[i].Name == predContainer.Name {
+			podSpec.Containers[i] = *predContainer
+			return
+		}
+	}
+	podSpec.Containers[0] = *predContainer
 }
 
 // buildPredictorResources builds the annotations, pod spec, and object meta for the
@@ -138,12 +156,16 @@ func (p *Predictor) buildPredictorResources(ctx context.Context, isvc *v1beta1.I
 		}
 	} else {
 		predContainer := predictor.GetContainer(isvc.ObjectMeta, isvc.Spec.Predictor.GetExtensions(), p.inferenceServiceConfig)
-		podSpec = corev1.PodSpec(isvc.Spec.Predictor.PodSpec)
-		if len(podSpec.Containers) == 0 {
-			podSpec.Containers = []corev1.Container{*predContainer}
-		} else {
-			podSpec.Containers[0] = *predContainer
+		if predContainer == nil {
+			msg := fmt.Sprintf(ErrNoPredictorContainerFound, constants.InferenceServiceContainerName)
+			isvc.Status.UpdateModelTransitionStatus(v1beta1.InvalidSpec, &v1beta1.FailureInfo{
+				Reason:  v1beta1.InvalidPredictorSpec,
+				Message: msg,
+			})
+			return nil, errors.New(msg)
 		}
+		podSpec = corev1.PodSpec(isvc.Spec.Predictor.PodSpec)
+		setPredictorContainer(&podSpec, predContainer)
 	}
 
 	// Add InferenceService name as environment variable to all containers

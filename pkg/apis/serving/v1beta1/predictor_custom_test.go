@@ -545,3 +545,34 @@ func TestCustomPredictorGetStorageUri(t *testing.T) {
 		})
 	}
 }
+
+func TestCustomPredictorDefaulterContainerNames(t *testing.T) {
+	scenarios := map[string]struct {
+		names    []string
+		expected []string
+	}{
+		"SingleUnnamedIsNamed":                    {names: []string{""}, expected: []string{constants.InferenceServiceContainerName}},
+		"SingleNamedIsRenamed":                    {names: []string{"custom"}, expected: []string{constants.InferenceServiceContainerName}},
+		"UnnamedFirstIsNamed":                     {names: []string{"", "sidecar"}, expected: []string{constants.InferenceServiceContainerName, "sidecar"}},
+		"UnnamedFirstIsKeptBesideKServeContainer": {names: []string{"", constants.InferenceServiceContainerName}, expected: []string{"", constants.InferenceServiceContainerName}},
+		"NamedContainersAreKept":                  {names: []string{"sidecar", constants.InferenceServiceContainerName}, expected: []string{"sidecar", constants.InferenceServiceContainerName}},
+	}
+
+	for name, scenario := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			g := gomega.NewGomegaWithT(t)
+			podSpec := PodSpec{}
+			for _, n := range scenario.names {
+				podSpec.Containers = append(podSpec.Containers, corev1.Container{Name: n})
+			}
+			customPredictor := NewCustomPredictor(&podSpec)
+			customPredictor.Default(&InferenceServicesConfig{})
+
+			names := make([]string, 0, len(customPredictor.Containers))
+			for _, c := range customPredictor.Containers {
+				names = append(names, c.Name)
+			}
+			g.Expect(names).To(gomega.Equal(scenario.expected))
+		})
+	}
+}

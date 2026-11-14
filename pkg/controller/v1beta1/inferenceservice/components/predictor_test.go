@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -233,6 +234,44 @@ func TestAdjustStableMinReplicasForCanaries(t *testing.T) {
 			componentExt := isvc.Spec.Predictor.ComponentExtensionSpec
 			adjustStableMinReplicasForCanaries(isvc, &componentExt)
 			assert.Equal(t, tt.expectedStable, *componentExt.MinReplicas)
+		})
+	}
+}
+
+func TestSetPredictorContainer(t *testing.T) {
+	predictor := corev1.Container{Name: constants.InferenceServiceContainerName, Image: "predictor:new"}
+	scenarios := map[string]struct {
+		containers []corev1.Container
+		expected   []corev1.Container
+	}{
+		"EmptyPodSpecGetsPredictor": {
+			expected: []corev1.Container{predictor},
+		},
+		"PredictorFirstIsReplaced": {
+			containers: []corev1.Container{
+				{Name: constants.InferenceServiceContainerName, Image: "predictor:old"},
+				{Name: "sidecar", Image: "sidecar"},
+			},
+			expected: []corev1.Container{predictor, {Name: "sidecar", Image: "sidecar"}},
+		},
+		"SidecarAheadOfPredictorIsKept": {
+			containers: []corev1.Container{
+				{Name: "sidecar", Image: "sidecar"},
+				{Name: constants.InferenceServiceContainerName, Image: "predictor:old"},
+			},
+			expected: []corev1.Container{{Name: "sidecar", Image: "sidecar"}, predictor},
+		},
+		"NoMatchingNameTakesFirstSlot": {
+			containers: []corev1.Container{{Name: "", Image: "unnamed"}},
+			expected:   []corev1.Container{predictor},
+		},
+	}
+
+	for name, scenario := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			podSpec := corev1.PodSpec{Containers: scenario.containers}
+			setPredictorContainer(&podSpec, &predictor)
+			assert.Equal(t, scenario.expected, podSpec.Containers)
 		})
 	}
 }

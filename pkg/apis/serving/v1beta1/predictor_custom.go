@@ -66,7 +66,11 @@ func (c *CustomPredictor) Default(config *InferenceServicesConfig) {
 	if len(c.Containers) == 0 {
 		c.Containers = append(c.Containers, corev1.Container{})
 	}
-	if len(c.Containers) == 1 || len(c.Containers[0].Name) == 0 {
+	// Name the first container as the predictor when it is the only one or is unnamed,
+	// unless another container already holds that name: renaming would then create
+	// two containers named kserve-container.
+	if len(c.Containers) == 1 ||
+		(len(c.Containers[0].Name) == 0 && utils.GetContainerWithName(&c.PodSpec, constants.InferenceServiceContainerName) == nil) {
 		c.Containers[0].Name = constants.InferenceServiceContainerName
 	}
 	setResourceRequirementDefaults(config, &c.Containers[0].Resources)
